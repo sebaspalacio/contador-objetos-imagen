@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Contador de Objetos (Escala de Grises)</title>
+  <meta name="description" content="App de un archivo para contar objetos (componentes conexas) en una matriz de escala de grises.">
+  <style>
+    *{box-sizing:border-box} :root{--fg:#0f172a;--muted:#475569;--bg:#f8fafc;--card:#ffffff;--line:#e2e8f0;--btn:#111827;}
+    html,body{height:100%} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--fg);line-height:1.5}
+    .hdr{padding:24px 16px;max-width:900px;margin:0 auto}
+    .hdr h1{margin:0 0 6px 0;font-size:1.6rem}
+    .sub{margin:0;color:var(--muted);font-size:.95rem}
+    .grid{display:grid;gap:12px;grid-template-columns:1fr;max-width:900px;margin:0 auto;padding:0 16px 20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+    .lbl{font-weight:600;display:block;margin-bottom:6px}
+    textarea{width:100%;min-height:200px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono',monospace;border:1px solid var(--line);border-radius:12px;padding:10px}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+    .ctrl{flex:1 1 240px}
+    fieldset{border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+    .btn{border:1px solid var(--line);background:#fff;color:var(--fg);padding:10px 14px;border-radius:10px;cursor:pointer}
+    .btn.primary{background:var(--btn);color:#fff;border-color:var(--btn)}
+    .btn.secondary{background:#fff;color:var(--btn);border-color:var(--btn)}
+    .out{white-space:pre-wrap;background:#0b1220;color:#e5e7eb;padding:12px;border-radius:12px;min-height:76px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,'Liberation Mono',monospace}
+    canvas{width:100%;max-width:520px;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff;image-rendering:pixelated}
+    .note{color:var(--muted);font-size:.95rem}
+    code{background:#f1f5f9;padding:2px 6px;border-radius:6px}
+  </style>
+</head>
+<body>
+<header class="hdr">
+  <h1>Contador de Objetos (4 u 8 vecinos)</h1>
+  <p class="sub">Por defecto: espacio vacío = negro puro (0). Con ruido, ajusta el umbral T para que vacío sean valores ≤ T.</p>
+</header>
+
+<main class="grid">
+  <section class="card">
+    <h2>Entradas</h2>
+    <label class="lbl">Matriz de la imagen (enteros 0–255):</label>
+    <textarea id="matrixInput" spellcheck="false" aria-label="Matriz en formato JSON"></textarea>
+    <div class="row">
+      <div class="ctrl">
+        <label class="lbl">Umbral del fondo (T): <span id="thrVal">0</span></label>
+        <input id="thr" type="range" min="0" max="255" value="0" />
+        <div class="note">Vacío = valores ≤ T. Objetos = valores &gt; T.</div>
+      </div>
+      <div class="ctrl">
+        <fieldset>
+          <legend class="lbl">Conectividad</legend>
+          <label><input type="radio" name="conn" value="4" checked/> 4 vecinos</label>
+          <label><input type="radio" name="conn" value="8"/> 8 vecinos</label>
+        </fieldset>
+      </div>
+    </div>
+    <div class="row">
+      <button id="btnEjemplo" class="btn secondary">Cargar ejemplo</button>
+      <button id="btnCalcular" class="btn primary">Contar objetos</button>
+      <button id="btnLimpiar" class="btn">Limpiar salida</button>
+    </div>
+    <details>
+      <summary>¿Cómo pego mi propia matriz?</summary>
+      <p>Usa formato JSON válido, por ejemplo: <code>[[0,255,0],[0,0,255]]</code>. Cualquier tamaño rectangular funciona.</p>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Resultados</h2>
+    <div id="output" class="out">Aquí verás el conteo y las métricas…</div>
+    <div class="row">
+      <button id="btnCopiar" class="btn">Copiar reporte</button>
+      <button id="btnDescargar" class="btn">Descargar reporte (.json)</button>
+    </div>
+    <h3>Vista de la imagen</h3>
+    <canvas id="viz" width="512" height="512" aria-label="Visualización de la matriz"></canvas>
+    <p class="note">Cada componente detectada se colorea distinto; el fondo (≤T) se muestra en gris.</p>
+  </section>
+</main>
+
+<script>
+const EJEMPLO = [
+[0,0,0,0,0,0,0,0,0,0],
+[0,255,255,0,0,0,0,255,0,0],
+[0,255,255,255,255,0,0,255,0,0],
+[0,255,255,255,0,0,0,255,0,0],
+[0,0,255,255,0,0,255,255,0,0],
+[0,0,0,0,0,0,0,255,0,0],
+[0,0,0,0,0,0,0,0,0,0],
+[0,0,0,255,255,255,255,255,0,0],
+[0,0,0,0,255,255,255,255,0,0],
+[0,0,0,0,0,255,0,0,0,0]
+];
+
+const $ = (sel) => document.querySelector(sel);
+
+function parseMatrix(txt) {
+  const clean = txt.trim();
+  if (!clean) throw new Error("La matriz está vacía.");
+  try {
+    const mat = JSON.parse(clean);
+    if (!Array.isArray(mat) || !Array.isArray(mat[0])) throw new Error("Formato inválido.");
+    const cols = mat[0].length;
+    for (const row of mat) {
+      if (!Array.isArray(row) || row.length !== cols) throw new Error("La matriz debe ser rectangular.");
+      for (const v of row) {
+        if (typeof v !== "number" || !isFinite(v)) throw new Error("Todos los valores deben ser enteros 0–255.");
+      }
+    }
+    return mat;
+  } catch (e) {
+    throw new Error("No se pudo leer la matriz. Use JSON, p.ej. [[0,255],[255,0]].");
+  }
+}
+
+function contarObjetos(matriz, umbral=0, conectividad=4) {
+  const n = matriz.length, m = matriz[0].length;
+  const visited = Array.from({length:n}, () => Array(m).fill(false));
+  const labels = Array.from({length:n}, () => Array(m).fill(0));
+  const inb = (r,c)=> r>=0 && r<n && c>=0 && c<m;
+  const dirs4 = [[1,0],[-1,0],[0,1],[0,-1]];
+  const dirs8 = dirs4.concat([[1,1],[1,-1],[-1,1],[-1,-1]]);
+  const dirs = conectividad === 8 ? dirs8 : dirs4;
+
+  let comp = 0;
+  for (let i=0;i<n;i++) {
+    for (let j=0;j<m;j++) {
+      if (!visited[i][j] && matriz[i][j] > umbral) {
+        comp++;
+        const q = [[i,j]];
+        visited[i][j] = true;
+        labels[i][j] = comp;
+        while (q.length) {
+          const [r,c] = q.shift();
+          for (const [dr,dc] of dirs) {
+            const nr=r+dr, nc=c+dc;
+            if (inb(nr,nc) && !visited[nr][nc] && matriz[nr][nc] > umbral) {
+              visited[nr][nc] = true;
+              labels[nr][nc] = comp;
+              q.push([nr,nc]);
+            }
+          }
+        }
+      }
+    }
+  }
+  return { componentes: comp, labels };
+}
+
+function draw(matriz, labels, umbral, canvas) {
+  const n = matriz.length, m = matriz[0].length;
+  const ctx = canvas.getContext('2d');
+  const scale = Math.max(1, Math.floor(Math.min(canvas.width/m, canvas.height/n)));
+  const W = m*scale, H = n*scale;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  const rng = (k)=> {
+    const h = (k*137) % 360;
+    return `hsl(${h} 70% 60%)`;
+  };
+
+  for (let r=0;r<n;r++) {
+    for (let c=0;c<m;c++) {
+      const v = matriz[r][c];
+      if (v <= umbral) {
+        const g = Math.max(0, Math.min(255, v));
+        ctx.fillStyle = `rgb(${g},${g},${g})`;
+      } else {
+        const lab = labels[r][c];
+        ctx.fillStyle = lab ? rng(lab) : "#000";
+      }
+      ctx.fillRect(c*scale, r*scale, scale, scale);
+    }
+  }
+  ctx.strokeStyle = "rgba(0,0,0,0.06)";
+  for (let c=0;c<=m;c++) ctx.strokeRect(c*scale,0,0,H);
+  for (let r=0;r<=n;r++) ctx.strokeRect(0,r*scale,W,0);
+}
+
+function reporte(matriz, umbral, conectividad, componentes) {
+  const n = matriz.length, m = matriz[0].length;
+  return [
+    `Tamaño: ${n} x ${m} (${n*m} píxeles)`,
+    `Umbral fondo (T): ≤ ${umbral}`,
+    `Conectividad: ${conectividad}-vecinos`,
+    `Objetos detectados: ${componentes}`,
+    `Supuesto: vacío = valores ≤ T (por defecto T=0)`
+  ].join("\n");
+}
+
+const txt = $("#matrixInput");
+const thr = $("#thr");
+const thrVal = $("#thrVal");
+const viz = $("#viz");
+const out = $("#output");
+
+function cargarEjemplo(){ txt.value = JSON.stringify(EJEMPLO); }
+function calcular(){
+  let mat;
+  try { mat = parseMatrix(txt.value); }
+  catch (e) { out.textContent = e.message; return; }
+  const T = Number(thr.value);
+  const conn = Number(document.querySelector('input[name="conn"]:checked').value);
+  const {componentes, labels} = contarObjetos(mat, T, conn);
+  out.textContent = reporte(mat, T, conn, componentes);
+  draw(mat, labels, T, viz);
+}
+function descargar(){
+  const data = out.textContent || "";
+  const blob = new Blob([data], {type: "text/plain"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = "reporte_contador_objetos.txt"; a.click();
+  URL.revokeObjectURL(url);
+}
+function copiar(){
+  navigator.clipboard.writeText(out.textContent || "").then(()=>{
+    out.textContent += "\n\n✅ Reporte copiado.";
+  }).catch(()=>{});
+}
+
+cargarEjemplo();
+thr.addEventListener("input", ()=> thrVal.textContent = thr.value);
+thrVal.textContent = thr.value;
+document.getElementById("btnEjemplo").addEventListener("click", cargarEjemplo);
+document.getElementById("btnCalcular").addEventListener("click", calcular);
+document.getElementById("btnLimpiar").addEventListener("click", ()=> out.textContent = "Aquí verás el conteo y las métricas…");
+document.getElementById("btnDescargar").addEventListener("click", descargar);
+document.getElementById("btnCopiar").addEventListener("click", copiar);
+setTimeout(calcular, 50);
+</script>
+</body>
+</html>
